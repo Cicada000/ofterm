@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	csrfHeader  = "X-Requested-With"
-	csrfValue   = "OFTerm"
+	csrfHeader   = "X-Requested-With"
+	csrfValue    = "OFTerm"
 	requestLimit = 2 << 20
 )
 
@@ -45,7 +45,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/v1/settings", s.handlePutSettings)
-
+	mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 
 	mux.HandleFunc("GET /api/v1/commands", s.handleListCommands)
 	mux.HandleFunc("POST /api/v1/commands", s.handleCreateCommand)
@@ -139,7 +139,6 @@ func (s *Server) identity(r *http.Request) (model.Identity, bool) {
 	return model.Identity{UID: u.Uid, Username: u.Username, IsAdmin: true}, true
 }
 
-
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
@@ -228,6 +227,3 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
-
-
-

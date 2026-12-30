@@ -17,6 +17,13 @@ export interface SessionCallbacks {
   onSize?: (cols: number, rows: number) => void
   onTitle?: (title: string) => void
   onJob?: (name: string) => void
+  onEnded?: () => void
+}
+
+export interface SessionSnapshot {
+  sessionId: string
+  resumeToken: string
+  lastSeq: number
 }
 
 const OP_DATA = 0x01
@@ -29,6 +36,8 @@ const OP_READY = 0x07
 const OP_ACK = 0x08
 const OP_CLOSE = 0x0a
 const OP_TITLE = 0x0b
+const OP_KEEP_ALIVE = 0x0c
+const OP_REPLACED = 0x0d
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -70,6 +79,8 @@ export class SessionClient {
   private reconnectTimer?: number
   private reconnectAttempt = 0
   private reconnectStarted = 0
+  private resuming = false
+  private pageClosing = false
   private heartbeatTimer?: number
   private lastPong = 0
   private resizeObserver?: ResizeObserver
@@ -136,6 +147,7 @@ export class SessionClient {
 
   async openNew() {
     this.setStatus('connecting')
+    this.resuming = false
     try {
       const ticket = await fetch(apiUrl('/api/v1/tickets'), {
         method: 'POST',
@@ -145,6 +157,7 @@ export class SessionClient {
           cols: this.terminal.cols,
           rows: this.terminal.rows,
           graceSeconds: this.settings.graceSeconds,
+          keepSessions: this.settings.keepSessions,
         }),
       }).then(async (res) => {
         const body = await res.json().catch(() => ({}))
@@ -156,6 +169,22 @@ export class SessionClient {
       this.showError(err instanceof Error ? err.message : String(err))
       this.setStatus('error')
     }
+  }
+
+  openResume(snapshot: SessionSnapshot) {
+    this.setStatus('connecting')
+    this.resuming = true
+    this.sessionId = snapshot.sessionId
+    this.resumeToken = snapshot.resumeToken
+    this.lastSeq = snapshot.lastSeq
+    this.connect(
+      wsUrl('/ws/terminal', {
+        sessionId: this.sessionId,
+        resumeToken: this.resumeToken,
+        lastSeq: this.lastSeq,
+      }),
+      ['ofterm', `session.${this.sessionId}`, `resume.${this.resumeToken}`, `seq.${this.lastSeq}`],
+    )
   }
 
 
@@ -423,6 +452,7 @@ export class SessionClient {
           const info = JSON.parse(decoder.decode(buf.subarray(1)))
           this.sessionId = info.sessionId ?? ''
           this.resumeToken = info.resumeToken ?? ''
+          this.resuming = false
           if (typeof info.startSeq === 'number') this.lastSeq = info.startSeq
           this.terminal.options.disableStdin = false
           this.setStatus('connected')
@@ -444,6 +474,7 @@ export class SessionClient {
         this.terminal.writeln(`\r\n\x1b[90m[${t('会话已结束：')}${reason}]\x1b[0m`)
         this.intentional = true
         this.setStatus('ended', reason)
+        this.callbacks.onEnded?.()
         break
       }
       case OP_ERROR: {
@@ -465,6 +496,12 @@ export class SessionClient {
         if (name) this.callbacks.onJob?.(name)
         break
       }
+      case OP_REPLACED:
+        this.intentional = true
+        this.showNotice(t('会话已在其他设备接管'))
+        this.setStatus('ended', 'session replaced')
+        this.callbacks.onEnded?.()
+        break
       default:
         break
     }
@@ -472,8 +509,15 @@ export class SessionClient {
 
   private handleClose() {
     this.stopHeartbeat()
+    if (this.pageClosing) return
     if (this.intentional || this.disposed) {
       if (this.status !== 'ended') this.setStatus('ended')
+      return
+    }
+    if (this.resuming) {
+      this.showNotice(t('会话无法恢复'))
+      this.setStatus('ended', 'resume failed')
+      this.callbacks.onEnded?.()
       return
     }
     if (!this.sessionId || !this.resumeToken) {
@@ -560,6 +604,7 @@ export class SessionClient {
   }
 
   updateSettings(settings: Settings) {
+    const keepSessionsChanged = this.settings.keepSessions !== settings.keepSessions
     this.settings = settings
     this.terminal.options.fontFamily = settings.fontFamily
     this.terminal.options.fontSize = settings.fontSize
@@ -571,6 +616,9 @@ export class SessionClient {
     this.terminal.options.cursorBlink = settings.cursorBlink
     this.terminal.options.scrollback = settings.scrollback
     this.fitTerminal()
+    if (keepSessionsChanged && this.ws?.readyState === WebSocket.OPEN) {
+      this.send(new Uint8Array([OP_KEEP_ALIVE, settings.keepSessions ? 1 : 0]))
+    }
   }
 
   updateTheme(mode: 'light' | 'dark', themeId: string, customThemes = this.settings.customThemes) {
@@ -632,6 +680,24 @@ export class SessionClient {
     return this.status
   }
 
+  snapshot(): SessionSnapshot | null {
+    if (!this.sessionId || !this.resumeToken) return null
+    return { sessionId: this.sessionId, resumeToken: this.resumeToken, lastSeq: this.lastSeq }
+  }
+
+  prepareForPageClose() {
+    this.pageClosing = true
+    this.stopHeartbeat()
+    if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer)
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.close(1001, 'page closed')
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   dispose() {
     this.disposed = true
     this.intentional = true
@@ -640,7 +706,7 @@ export class SessionClient {
     this.resizeObserver?.disconnect()
     if (this.ws?.readyState === WebSocket.OPEN) {
       try {
-        this.ws.send(new Uint8Array([OP_CLOSE]))
+        if (!this.pageClosing) this.ws.send(new Uint8Array([OP_CLOSE]))
         this.ws.close(1000, 'tab closed')
       } catch {
         // ignore

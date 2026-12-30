@@ -46,7 +46,7 @@ OFTerm is built around three constraints:
 - Horizontal and vertical split panes, each with its own PTY session.
 - Per-pane floating controls for split and close; draggable dividers.
 - Inactive panes are dimmed; the focused pane stays at full contrast.
-- No persistent sessions by design. A dropped WebSocket keeps a short grace window for reconnection, then terminates the PTY. Users who need persistence can run `tmux` or `screen` inside the shell.
+- Session retention is off by default. A dropped WebSocket keeps a configurable grace window for reconnection, then terminates the PTY. Enable “Keep sessions after disconnect” to keep terminal processes running after the page or app closes and restore them from another device. Manually closing a tab or pane still ends the session.
 
 ### Typography and color
 

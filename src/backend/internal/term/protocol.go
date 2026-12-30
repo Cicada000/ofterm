@@ -9,17 +9,19 @@ import (
 )
 
 const (
-	OpData   byte = 0x01
-	OpResize byte = 0x02
-	OpExit   byte = 0x03
-	OpError  byte = 0x04
-	OpPing   byte = 0x05
-	OpPong   byte = 0x06
-	OpReady  byte = 0x07
-	OpAck    byte = 0x08
-	OpResume byte = 0x09
-	OpClose  byte = 0x0A
-	OpTitle  byte = 0x0B
+	OpData      byte = 0x01
+	OpResize    byte = 0x02
+	OpExit      byte = 0x03
+	OpError     byte = 0x04
+	OpPing      byte = 0x05
+	OpPong      byte = 0x06
+	OpReady     byte = 0x07
+	OpAck       byte = 0x08
+	OpResume    byte = 0x09
+	OpClose     byte = 0x0A
+	OpTitle     byte = 0x0B
+	OpKeepAlive byte = 0x0C
+	OpReplaced  byte = 0x0D
 )
 
 const (

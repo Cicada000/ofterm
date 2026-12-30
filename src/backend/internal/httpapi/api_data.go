@@ -83,6 +83,24 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, in)
 }
 
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	id, _ := s.identity(r)
+	records, err := s.store.ListSessions(id.UID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "sessions", err.Error())
+		return
+	}
+	active := make([]model.SessionRecord, 0, len(records))
+	for _, record := range records {
+		if _, ok := s.term.Get(record.ID); ok {
+			active = append(active, record)
+			continue
+		}
+		_ = s.store.DeleteSession(record.UID, record.ID)
+	}
+	writeJSON(w, http.StatusOK, active)
+}
+
 func (s *Server) handleListCommands(w http.ResponseWriter, r *http.Request) {
 	id, _ := s.identity(r)
 	cmds, err := s.store.ListCommands(id.UID)

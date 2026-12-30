@@ -22,9 +22,10 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Cols         int `json:"cols"`
-		Rows         int `json:"rows"`
-		GraceSeconds int `json:"graceSeconds"`
+		Cols         int  `json:"cols"`
+		Rows         int  `json:"rows"`
+		GraceSeconds int  `json:"graceSeconds"`
+		KeepSessions bool `json:"keepSessions"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -34,6 +35,7 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		Cols:         req.Cols,
 		Rows:         req.Rows,
 		GraceSeconds: req.GraceSeconds,
+		KeepSessions: req.KeepSessions,
 		UID:          id.UID,
 		Username:     id.Username,
 		IsAdmin:      id.IsAdmin,
@@ -153,7 +155,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		if spec.GraceSeconds < 0 || spec.GraceSeconds > 3600 {
 			grace = s.term.Grace()
 		}
-		sess, err = s.term.CreateLocal(id.UID, runAs, spec.Cols, spec.Rows, "", grace)
+		sess, err = s.term.CreateLocal(id.UID, runAs, spec.Cols, spec.Rows, "", grace, spec.KeepSessions)
 		if err != nil {
 			s.writeTermError(w, err)
 			return
@@ -162,6 +164,14 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			sess.Kill("attach failed")
 			s.writeWSError(w, http.StatusInternalServerError, "attach_failed", err.Error())
+			return
+		}
+		if err := s.store.SaveSession(model.SessionRecord{
+			ID: sess.ID, ResumeToken: sess.ResumeToken, Kind: sess.Kind, UID: sess.UID,
+			Cols: sess.Cols, Rows: sess.Rows, KeepSessions: sess.KeepsAlive(), CreatedAt: time.Now().Unix(),
+		}); err != nil {
+			sess.Kill("session record failed")
+			s.writeWSError(w, http.StatusInternalServerError, "session_record", err.Error())
 			return
 		}
 		s.store.Audit(id.UID, "session.start", sess.ID)
@@ -213,7 +223,9 @@ readLoop:
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
 			status := websocket.CloseStatus(err)
-			intentional = intentional || status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway
+			if status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+				intentional = !sess.KeepsAlive()
+			}
 			break
 		}
 		if typ != websocket.MessageBinary || len(data) == 0 {
@@ -232,6 +244,12 @@ readLoop:
 		case term.OpPing:
 			sub.SendControl(term.OpPong, nil)
 		case term.OpAck:
+		case term.OpKeepAlive:
+			if len(data) > 1 {
+				keep := data[1] != 0
+				sess.SetKeepsAlive(keep)
+				_ = s.store.SetSessionKeepAlive(sess.UID, sess.ID, keep)
+			}
 		case term.OpClose:
 			intentional = true
 			break readLoop

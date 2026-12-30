@@ -60,9 +60,15 @@ func serve() error {
 		return fmt.Errorf("store: %w", err)
 	}
 	defer st.Close()
+	if err := st.ClearSessions(); err != nil {
+		return fmt.Errorf("clear sessions: %w", err)
+	}
 
 	am := auth.New()
 	tm := term.NewManager(cfg.Grace)
+	tm.SetOnRemove(func(sess *term.Session) {
+		_ = st.DeleteSession(sess.UID, sess.ID)
+	})
 	defer tm.Shutdown()
 	api := httpapi.New(cfg, st, am, tm, log)
 	handler := api.Handler()

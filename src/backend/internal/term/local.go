@@ -182,7 +182,7 @@ func resolveRunAs(runAs *RunAs) (*user.User, uint32, uint32, []uint32, bool, err
 // CreateLocal starts a login shell inside a PTY. When runAs identifies a fnOS
 // user, the shell runs as that user (the web service itself may run as root to
 // perform the switch). sudo is intentionally left to the user inside the shell.
-func (m *Manager) CreateLocal(uid string, runAs *RunAs, cols, rows int, requestedShell string, grace time.Duration) (*Session, error) {
+func (m *Manager) CreateLocal(uid string, runAs *RunAs, cols, rows int, requestedShell string, grace time.Duration, keepAlive bool) (*Session, error) {
 	if cols <= 0 || cols > 1000 {
 		cols = 80
 	}
@@ -253,6 +253,7 @@ func (m *Manager) CreateLocal(uid string, runAs *RunAs, cols, rows int, requeste
 		Cols:        cols,
 		Rows:        rows,
 		Grace:       grace,
+		KeepAlive:   keepAlive,
 		cmd:         execAdapter{cmd},
 		ptmx:        ptmx,
 		parent:      m,

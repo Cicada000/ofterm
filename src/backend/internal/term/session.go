@@ -19,6 +19,7 @@ type Session struct {
 	Cols        int
 	Rows        int
 	Grace       time.Duration
+	KeepAlive   bool
 
 	cmd    execCmd
 	ptmx   *os.File
@@ -193,7 +194,7 @@ func (s *Session) waitLoop() {
 		sub.Close()
 	}
 	_ = s.ptmx.Close()
-	s.parent.remove(s.ID)
+	s.parent.remove(s)
 	close(s.done)
 }
 
@@ -233,6 +234,7 @@ func (s *Session) Attach(lastSeq uint64) (*Subscriber, []Frame, error) {
 		s.killTimer = nil
 	}
 	if s.sub != nil {
+		s.sub.SendControl(OpReplaced, nil)
 		s.sub.Close()
 	}
 	if lastSeq > 0 && lastSeq+1 < s.baseSeq {
@@ -256,8 +258,9 @@ func (s *Session) Attach(lastSeq uint64) (*Subscriber, []Frame, error) {
 	return sub, replay, nil
 }
 
-// Detach unbinds a subscriber. intentional means the user closed the tab or
-// sent a normal WebSocket close: kill immediately. Otherwise wait for grace.
+// Detach unbinds a subscriber. An intentional close always kills the PTY.
+// Retained sessions stay alive without a subscriber, while ordinary sessions
+// wait for their reconnect grace period.
 func (s *Session) Detach(sub *Subscriber, intentional bool) {
 	s.mu.Lock()
 	if s.sub == sub {
@@ -268,17 +271,33 @@ func (s *Session) Detach(sub *Subscriber, intentional bool) {
 		return
 	}
 	grace := s.Grace
+	keepAlive := s.KeepAlive
 	s.mu.Unlock()
 
 	sub.Close()
-	if intentional || grace <= 0 {
+	if intentional || (!keepAlive && grace <= 0) {
 		s.Kill("closed")
+		return
+	}
+	if keepAlive {
 		return
 	}
 	s.mu.Lock()
 	if !s.exited && !s.closing && s.killTimer == nil {
 		s.killTimer = time.AfterFunc(grace, func() { s.Kill("grace expired") })
 	}
+	s.mu.Unlock()
+}
+
+func (s *Session) KeepsAlive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.KeepAlive
+}
+
+func (s *Session) SetKeepsAlive(keepAlive bool) {
+	s.mu.Lock()
+	s.KeepAlive = keepAlive
 	s.mu.Unlock()
 }
 

@@ -18,6 +18,7 @@ var (
 	bucketSettings = []byte("settings")
 	bucketCommands = []byte("commands")
 	bucketAudit    = []byte("audit")
+	bucketSessions = []byte("sessions")
 
 	schemaVersion = []byte("1")
 )
@@ -46,7 +47,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) migrate() error {
 	return s.db.Update(func(tx *bbolt.Tx) error {
-		for _, b := range [][]byte{bucketMeta, bucketSettings, bucketCommands, bucketAudit} {
+		for _, b := range [][]byte{bucketMeta, bucketSettings, bucketCommands, bucketAudit, bucketSessions} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -115,6 +116,72 @@ func (s *Store) SaveCommand(uid string, cmd model.Command) error {
 func (s *Store) DeleteCommand(uid, id string) error {
 	return s.db.Update(func(tx *bbolt.Tx) error {
 		return tx.Bucket(bucketCommands).Delete(key(uid, id))
+	})
+}
+
+func (s *Store) SaveSession(record model.SessionRecord) error {
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	return s.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketSessions).Put(key(record.UID, record.ID), raw)
+	})
+}
+
+func (s *Store) ListSessions(uid string) ([]model.SessionRecord, error) {
+	var out []model.SessionRecord
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		c := tx.Bucket(bucketSessions).Cursor()
+		prefix := []byte(uid + "\x00")
+		for k, v := c.Seek(prefix); k != nil && strings.HasPrefix(string(k), string(prefix)); k, v = c.Next() {
+			var record model.SessionRecord
+			if json.Unmarshal(v, &record) == nil {
+				out = append(out, record)
+			}
+		}
+		return nil
+	})
+	if out == nil {
+		out = []model.SessionRecord{}
+	}
+	return out, err
+}
+
+func (s *Store) DeleteSession(uid, id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketSessions).Delete(key(uid, id))
+	})
+}
+
+func (s *Store) SetSessionKeepAlive(uid, id string, keep bool) error {
+	return s.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(bucketSessions)
+		k := key(uid, id)
+		raw := bucket.Get(k)
+		if raw == nil {
+			return nil
+		}
+		var record model.SessionRecord
+		if err := json.Unmarshal(raw, &record); err != nil {
+			return err
+		}
+		record.KeepSessions = keep
+		updated, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		return bucket.Put(k, updated)
+	})
+}
+
+func (s *Store) ClearSessions() error {
+	return s.db.Update(func(tx *bbolt.Tx) error {
+		if err := tx.DeleteBucket(bucketSessions); err != nil && err != bbolt.ErrBucketNotFound {
+			return err
+		}
+		_, err := tx.CreateBucket(bucketSessions)
+		return err
 	})
 }
 

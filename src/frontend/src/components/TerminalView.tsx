@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { Columns2, Rows2, X } from 'lucide-react'
-import { SessionClient, type SessionStatus } from '../session/SessionClient'
+import { SessionClient, type SessionSnapshot, type SessionStatus } from '../session/SessionClient'
 import type { Settings } from '../settings/types'
 import { t } from '../i18n'
 
 interface Props {
   paneId: string
+  resume?: SessionSnapshot
   settings: Settings
   mode: 'light' | 'dark'
   visible: boolean
@@ -14,6 +15,7 @@ interface Props {
   onStatus: (id: string, status: SessionStatus, detail?: string) => void
   onSize: (id: string, cols: number, rows: number) => void
   onTitle: (id: string, title: string) => void
+  onEnded: (id: string) => void
   onActivate: () => void
   onSplit: (direction: 'row' | 'column') => void
   onClose: () => void
@@ -22,6 +24,7 @@ interface Props {
 
 export function TerminalView({
   paneId,
+  resume,
   settings,
   mode,
   visible,
@@ -30,6 +33,7 @@ export function TerminalView({
   onStatus,
   onSize,
   onTitle,
+  onEnded,
   onActivate,
   onSplit,
   onClose,
@@ -66,6 +70,7 @@ export function TerminalView({
         job = { text: name, at: Date.now() }
         emitTitle()
       },
+      onEnded: () => onEnded(paneId),
     })
     clientRef.current = client
     client.mount(host)
@@ -73,7 +78,8 @@ export function TerminalView({
     if (new URLSearchParams(window.location.search).has('debug')) {
       ;(window as unknown as { __ofterm?: SessionClient }).__ofterm = client
     }
-    void client.openNew()
+    if (resume) client.openResume(resume)
+    else void client.openNew()
     return () => {
       onClient(paneId, null)
       client.dispose()

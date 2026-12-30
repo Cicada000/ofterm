@@ -13,7 +13,7 @@ type Identity struct {
 // Settings is the per-user application configuration. Terminal font and
 // colour settings live here; the frontend may extend this with defaults.
 type Settings struct {
-	UITheme        string        `json:"uiTheme"` // system | light | dark
+	UITheme        string        `json:"uiTheme"`  // system | light | dark
 	Language       string        `json:"language"` // auto | zh-CN | en-US
 	ThemeID        string        `json:"themeId"`
 	FontFamily     string        `json:"fontFamily"`
@@ -26,6 +26,7 @@ type Settings struct {
 	CursorBlink    bool          `json:"cursorBlink"`
 	Scrollback     int           `json:"scrollback"`
 	GraceSeconds   int           `json:"graceSeconds"`
+	KeepSessions   bool          `json:"keepSessions"`
 	TabStyle       string        `json:"tabStyle"`
 	CustomThemes   []CustomTheme `json:"customThemes,omitempty"`
 }
@@ -53,6 +54,7 @@ func DefaultSettings() Settings {
 		CursorBlink:    false,
 		Scrollback:     1000,
 		GraceSeconds:   15,
+		KeepSessions:   false,
 		TabStyle:       "iterm2",
 	}
 }
@@ -71,12 +73,24 @@ type Command struct {
 // TicketAuthorizedSession is the pending session specification bound to a
 // one-time WebSocket ticket.
 type TicketAuthorizedSession struct {
-	Cols     int    `json:"cols"`
-	Rows     int    `json:"rows"`
-	UID      string `json:"uid"`
-	Username string `json:"username"`
+	Cols         int    `json:"cols"`
+	Rows         int    `json:"rows"`
+	UID          string `json:"uid"`
+	Username     string `json:"username"`
 	IsAdmin      bool   `json:"isAdmin"`
 	GraceSeconds int    `json:"graceSeconds"`
+	KeepSessions bool   `json:"keepSessions"`
 	Listener     string `json:"listener"`
-	Origin   string `json:"origin"`
+	Origin       string `json:"origin"`
+}
+
+type SessionRecord struct {
+	ID           string `json:"id"`
+	ResumeToken  string `json:"resumeToken"`
+	Kind         string `json:"kind"`
+	UID          string `json:"uid"`
+	Cols         int    `json:"cols"`
+	Rows         int    `json:"rows"`
+	KeepSessions bool   `json:"keepSessions"`
+	CreatedAt    int64  `json:"createdAt"`
 }

@@ -14,6 +14,7 @@ export interface Settings {
   cursorBlink: boolean
   scrollback: number
   graceSeconds: number
+  keepSessions: boolean
   tabStyle: string
   customThemes: CustomTheme[]
 }
@@ -35,6 +36,7 @@ export const defaultSettings: Settings = {
   cursorBlink: false,
   scrollback: 1000,
   graceSeconds: 15,
+  keepSessions: false,
   tabStyle: 'iterm2',
   customThemes: [],
 }

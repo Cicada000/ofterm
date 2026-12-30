@@ -16,7 +16,7 @@ import {
   type PaneNode,
   type Rect,
 } from './session/panes'
-import type { SessionClient, SessionStatus } from './session/SessionClient'
+import type { SessionClient, SessionSnapshot, SessionStatus } from './session/SessionClient'
 import { blendHex, themeColors } from './theme'
 import { batchScript, buildInstallLines } from './lib/install-command'
 import { randomId } from './lib/id'
@@ -55,6 +55,10 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
 }
 
 const HOTKEY_OPTIONS = { enableOnFormTags: ['INPUT', 'TEXTAREA'] } as const
+
+interface PersistedSession extends SessionSnapshot {
+  paneId: string
+}
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
@@ -109,6 +113,7 @@ export default function App() {
 
 function Workspace({ me }: { me: Me }) {
   const [settings, setSettings] = useState<Settings>(defaultSettings)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
   // Module-level locale: every component below re-renders on settings change.
   setLocale(resolveLocale(settings.language))
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -123,6 +128,7 @@ function Workspace({ me }: { me: Me }) {
   const [toast, setToast] = useState<{ message: string; kind?: string } | null>(null)
 
   const clients = useRef(new Map<string, SessionClient>())
+  const persistedSessions = useRef(new Map<string, PersistedSession>())
   const saveTimer = useRef<number | undefined>(undefined)
   const booted = useRef(false)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -162,8 +168,11 @@ function Workspace({ me }: { me: Me }) {
 
   useEffect(() => {
     void api<Settings>('/api/v1/settings')
-      .then((s) => setSettings({ ...defaultSettings, ...s }))
-      .catch(() => undefined)
+      .then((s) => {
+        setSettings({ ...defaultSettings, ...s })
+        setSettingsLoaded(true)
+      })
+      .catch(() => setSettingsLoaded(true))
   }, [])
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
@@ -198,6 +207,7 @@ function Workspace({ me }: { me: Me }) {
     for (const pane of collectPanes(tab.root)) {
       clients.current.get(pane.id)?.dispose()
       clients.current.delete(pane.id)
+      persistedSessions.current.delete(pane.id)
     }
   }, [])
 
@@ -283,6 +293,7 @@ function Workspace({ me }: { me: Me }) {
       }
       clients.current.get(paneId)?.dispose()
       clients.current.delete(paneId)
+      persistedSessions.current.delete(paneId)
       removeStatuses([paneId])
       const root = removePane(tab.root, paneId)
       if (!root) {
@@ -311,13 +322,48 @@ function Workspace({ me }: { me: Me }) {
   }, [activePane, activeTab, closePaneById])
 
   useEffect(() => {
-    if (booted.current) return
+    if (!settingsLoaded || booted.current) return
     booted.current = true
-    addTab()
-  }, [addTab])
+    const restore = async () => {
+      let saved: PersistedSession[] = []
+      if (settings.keepSessions) {
+        try {
+          const records = await api<Array<{ id: string; resumeToken: string }>>('/api/v1/sessions')
+          saved = records
+            .filter((record) => record.id && record.resumeToken)
+            .map((record) => ({
+              paneId: randomId(),
+              sessionId: record.id,
+              resumeToken: record.resumeToken,
+              lastSeq: 0,
+            }))
+        } catch {
+          saved = []
+        }
+      }
+      for (const record of saved) persistedSessions.current.set(record.paneId, record)
+      if (!saved.length) {
+        addTab()
+        return
+      }
+      const restored = saved.map((record) => {
+        const pane = { id: record.paneId, title: 'Shell' }
+        return {
+          id: randomId(),
+          title: pane.title,
+          root: { type: 'leaf' as const, pane },
+          activePaneId: pane.id,
+        }
+      })
+      setTabs(restored)
+      setActiveId(restored[0].id)
+    }
+    void restore()
+  }, [addTab, settings.keepSessions, settingsLoaded])
 
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
+      if (settings.keepSessions) return
       if (Object.values(statuses).some((s) => s.status === 'connected' || s.status === 'connecting' || s.status === 'reconnecting')) {
         event.preventDefault()
         event.returnValue = ''
@@ -325,11 +371,24 @@ function Workspace({ me }: { me: Me }) {
     }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [statuses])
+  }, [settings.keepSessions, statuses])
+
+  useEffect(() => {
+    const handler = () => {
+      if (!settings.keepSessions) return
+      for (const client of clients.current.values()) client.prepareForPageClose()
+    }
+    window.addEventListener('pagehide', handler)
+    return () => window.removeEventListener('pagehide', handler)
+  }, [settings.keepSessions])
 
   const onClient = useCallback((id: string, client: SessionClient | null) => {
     if (client) clients.current.set(id, client)
     else clients.current.delete(id)
+  }, [])
+
+  const onSessionEnded = useCallback((paneId: string) => {
+    persistedSessions.current.delete(paneId)
   }, [])
 
   const onStatus = useCallback((id: string, status: SessionStatus, detail?: string) => {
@@ -537,9 +596,11 @@ function Workspace({ me }: { me: Me }) {
               onSize={onSize}
               onActivate={activatePane}
               onTitle={onPaneTitle}
+              onEnded={onSessionEnded}
               onSplit={splitPaneById}
               onClosePane={closePaneById}
               onRatio={(tabId, splitId, ratio) => updateTab(tabId, (t) => ({ ...t, root: setSplitRatio(t.root, splitId, ratio) }))}
+              persistedSessions={persistedSessions.current}
             />
           </div>
         ))}
@@ -575,10 +636,12 @@ interface TabPanesProps {
   onStatus: (id: string, status: SessionStatus, detail?: string) => void
   onSize: (id: string, cols: number, rows: number) => void
   onTitle: (paneId: string, title: string) => void
+  onEnded: (paneId: string) => void
   onActivate: (tabId: string, paneId: string) => void
   onSplit: (tabId: string, paneId: string, direction: 'row' | 'column') => void
   onClosePane: (tabId: string, paneId: string) => void
   onRatio: (tabId: string, splitId: string, ratio: number) => void
+  persistedSessions: Map<string, PersistedSession>
 }
 
 // Percentage pane offsets land pane edges on fractional pixels (50% of an
@@ -595,7 +658,7 @@ function snappedRect(rect: Rect, size: { w: number; h: number }) {
   }
 }
 
-function TabPanes({ tab, active, settings, mode, onClient, onStatus, onSize, onTitle, onActivate, onSplit, onClosePane, onRatio }: TabPanesProps) {
+function TabPanes({ tab, active, settings, mode, onClient, onStatus, onSize, onTitle, onEnded, onActivate, onSplit, onClosePane, onRatio, persistedSessions }: TabPanesProps) {
   const layerRef = useRef<HTMLDivElement>(null)
   const [layerSize, setLayerSize] = useState<{ w: number; h: number } | null>(null)
   useEffect(() => {
@@ -627,6 +690,7 @@ function TabPanes({ tab, active, settings, mode, onClient, onStatus, onSize, onT
         >
           <TerminalView
             paneId={pane.id}
+            resume={persistedSessions.get(pane.id)}
             settings={settings}
             mode={mode}
             visible={active}
@@ -635,6 +699,7 @@ function TabPanes({ tab, active, settings, mode, onClient, onStatus, onSize, onT
             onStatus={onStatus}
             onSize={onSize}
             onTitle={onTitle}
+            onEnded={onEnded}
             onActivate={() => onActivate(tab.id, pane.id)}
             onSplit={(direction) => onSplit(tab.id, pane.id, direction)}
             onClose={() => onClosePane(tab.id, pane.id)}

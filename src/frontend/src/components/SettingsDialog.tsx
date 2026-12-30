@@ -147,6 +147,12 @@ export function SettingsDialog({ open, onOpenChange, settings, onChange, onInsta
                 <Row label={t('重连窗口')}>
                   <input type="number" min={0} max={3600} value={draft.graceSeconds} onChange={(e) => patch({ graceSeconds: intValue(e.target.value, draft.graceSeconds) })} />
                 </Row>
+                <Row label={t('断开后保留会话')}>
+                  <Switch.Root className="switch" checked={draft.keepSessions} onCheckedChange={(v) => patch({ keepSessions: v })}>
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </Row>
+                <p className="settings-note">{t('关闭网页或应用后，终端进程继续运行，重新打开 OFTerm 时自动恢复。手动关闭标签或 pane 仍会结束会话。')}</p>
                 <div className="settings-actions">
                   <button className="secondary-button" onClick={() => patch({ fontFamily: DEFAULT_FONT_FAMILY })}>
                     {t('恢复默认字体栈')}
@@ -299,7 +305,7 @@ curl -fsSL https://raw.githubusercontent.com/melchior-voidwolf/ofterm/main/contr
 
       <section className="help-section">
         <h4>会话与数据</h4>
-        <p>会话不做持久化。WebSocket 异常断开后保留 15 秒重连窗口，超时或主动关闭立即结束；刷新或关闭页面会结束会话。需要长期运行的进程，可在 Shell 内自行使用 <code>tmux</code> 或 <code>screen</code>。</p>
+        <p>默认关闭会话保留。WebSocket 异常断开后保留 15 秒重连窗口，超时或主动关闭立即结束。开启“断开后保留会话”后，关闭网页或应用不会结束终端进程，重新打开 OFTerm 或从其他设备访问时会自动恢复。手动关闭标签或 pane 仍会结束会话。需要长期运行的进程，也可以在 Shell 内使用 <code>tmux</code> 或 <code>screen</code>。</p>
         <p>应用配置与命令片段保存在应用私有数据目录。应用不保存 SSH 主机或凭据；需要连接其他主机时，直接使用系统 <code>ssh</code> 客户端。</p>
       </section>
 
@@ -371,7 +377,7 @@ curl -fsSL https://raw.githubusercontent.com/melchior-voidwolf/ofterm/main/contr
 
       <section className="help-section">
         <h4>Sessions &amp; Data</h4>
-        <p>Sessions are not persisted. A dropped WebSocket keeps a 15-second reconnect window; expiry or an intentional close ends the session, as does refreshing or closing the page. Run <code>tmux</code> or <code>screen</code> inside the shell for long-lived processes.</p>
+        <p>Session retention is off by default. A dropped WebSocket keeps a 15-second reconnect window, then expiry or an intentional close ends the session. Enable “Keep sessions after disconnect” to keep terminal processes running after the page or app closes and restore them from another device. Manually closing a tab or pane still ends the session. Run <code>tmux</code> or <code>screen</code> inside the shell for long-lived processes.</p>
         <p>Settings and command snippets are stored in the app’s private data directory. No SSH hosts or credentials are saved; use the system <code>ssh</code> client inside the shell to reach other hosts.</p>
       </section>
 

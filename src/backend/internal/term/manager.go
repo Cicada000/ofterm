@@ -17,6 +17,7 @@ type Manager struct {
 	max       int
 	maxPerUID int
 	grace     time.Duration
+	onRemove  func(*Session)
 }
 
 func NewManager(grace time.Duration) *Manager {
@@ -29,6 +30,12 @@ func NewManager(grace time.Duration) *Manager {
 }
 
 func (m *Manager) Grace() time.Duration { return m.grace }
+
+func (m *Manager) SetOnRemove(fn func(*Session)) {
+	m.mu.Lock()
+	m.onRemove = fn
+	m.mu.Unlock()
+}
 
 func (m *Manager) add(s *Session) error {
 	m.mu.Lock()
@@ -49,10 +56,15 @@ func (m *Manager) add(s *Session) error {
 	return nil
 }
 
-func (m *Manager) remove(id string) {
+func (m *Manager) remove(s *Session) {
 	m.mu.Lock()
-	delete(m.sessions, id)
+	_, found := m.sessions[s.ID]
+	delete(m.sessions, s.ID)
+	callback := m.onRemove
 	m.mu.Unlock()
+	if found && callback != nil {
+		callback(s)
+	}
 }
 
 func (m *Manager) Get(id string) (*Session, bool) {
