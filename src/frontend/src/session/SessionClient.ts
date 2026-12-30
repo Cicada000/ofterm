@@ -338,7 +338,16 @@ export class SessionClient {
   }
 
   private writeTerminal(data: Uint8Array): Promise<void> {
-    return new Promise((resolve) => this.terminal.write(data, resolve))
+    return new Promise((resolve) => {
+      this.terminal.write(data, () => {
+        // Readline erases the last character with a backspace-space-backspace
+        // sequence. Refresh the cursor row after the write so a renderer that
+        // kept the old glyph under the block cursor repaints the cleared cell.
+        const row = this.terminal.buffer.active.cursorY
+        this.terminal.refresh(row, row)
+        resolve()
+      })
+    })
   }
 
   private waitForImage<T>(promise: Promise<T>, fallback: T): Promise<T> {
